@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.DS_Store
+*.mp4
+*.json
+!package.json
+videos/
+content_analysis/
+report.html
