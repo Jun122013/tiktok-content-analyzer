@@ -1,136 +1,87 @@
-# TikTok Content Analyzer
+# Viral Video Analyzer（全域爆款视频分析）
 
-> Batch-analyze TikTok creator videos to extract viral content patterns, conversion scripts, and reusable Brief templates.
+> Classify TikTok shop/creator videos into **big creator / small creator / agency self-shot**, extract conversion scripts, traffic drivers, and Brief templates — output an **HTML report**.
 
-**TikTok 达人内容智能分析系统** — 接收第三方数据平台（EchoTik / Kalodata 等）导出的视频 CSV，批量下载并分析视频内容，输出包含 **数据四象限分类 + OCR 画面文字 + 语音转录 + 爆款模板** 的 HTML 报告。
+**对应 Cursor Skill：** `name: viral-video-analyzer`  
+接收 EchoTik / Kalodata 等导出的 CSV → 下载视频 → OCR + Whisper → **最终三分类** → HTML 报告。
 
-## Pipeline
+## Pipeline（6 步）
 
 ```
-CSV 解析 → yt-dlp 批量下载 → OCR 帧提取 → Whisper 语音转录 → HTML 报告
+CSV 三分类初判 → yt-dlp 下载 → OCR + Whisper → classify_final 定稿 → HTML 报告
 ```
 
 ## Prerequisites
 
 ```bash
-brew install yt-dlp ffmpeg          # macOS; Linux 用 apt/yum
-pip install rapidocr-onnxruntime openai-whisper
+brew install yt-dlp ffmpeg    # macOS
+pip install -r requirements.txt
 ```
 
-## Quick Start
+## Quick start
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/tiktok-content-analyzer.git
-cd tiktok-content-analyzer
+git clone https://github.com/YOUR_USERNAME/YOUR_REPO.git
+cd YOUR_REPO
 mkdir -p ~/Desktop/my-analysis/videos
-# Put your CSV file in ~/Desktop/my-analysis/
+# 将 CSV 放入 ~/Desktop/my-analysis/
 ```
 
-### Step 1: Parse CSV
+**1. 解析 CSV**
 
 ```bash
 python3 scripts/analyze_csv.py \
   --csv ~/Desktop/my-analysis/your-data.csv \
   --out ~/Desktop/my-analysis \
-  --sku "keyword"           # optional: filter by SKU keyword
-  --cutoff 2025-11-01       # optional: split by influencer marketing date
+  --sku "keyword"    # 可选
 ```
 
-Output: `url_list.txt` + `analysis_data.json`
-
-### Step 2: Download Videos
+**2. 下载视频**
 
 ```bash
 yt-dlp --batch-file ~/Desktop/my-analysis/url_list.txt \
   -o "~/Desktop/my-analysis/videos/%(id)s.%(ext)s" \
-  --max-downloads 50 \
-  --ignore-errors \
-  --sleep-interval 3
+  --max-downloads 50 --ignore-errors --sleep-interval 3
+# TikTok 失败率高时可加: --cookies-from-browser safari
 ```
 
-> TikTok has anti-scraping measures. Add `--cookies-from-browser safari` to improve success rate.
-
-### Step 3: OCR + Speech-to-Text
+**3. OCR**
 
 ```bash
-# OCR (extract on-screen text from video frames)
-python3 scripts/content_extract.py \
-  --dir ~/Desktop/my-analysis
-
-# Whisper ASR (speech-to-text transcription)
-python3 scripts/whisper_batch.py \
-  --dir ~/Desktop/my-analysis \
-  --max-videos 10
+python3 scripts/content_extract.py --dir ~/Desktop/my-analysis
 ```
 
-### Step 4: Generate Report
+**4. Whisper 转录**
 
 ```bash
-python3 scripts/build_report.py \
-  --dir ~/Desktop/my-analysis
+python3 scripts/whisper_batch.py --dir ~/Desktop/my-analysis --max-videos 20
+```
+
+**5. 最终分类（机构自拍 / 大达人 / 小达人）**
+
+```bash
+python3 scripts/classify_final.py --dir ~/Desktop/my-analysis
+```
+
+**6. 生成报告**
+
+```bash
+python3 scripts/build_report.py --dir ~/Desktop/my-analysis
 open ~/Desktop/my-analysis/report.html
 ```
 
-## CSV Format (EchoTik Standard Export)
+## 三类视频
 
-EchoTik exports have 2 header rows (row 1: "导出自EchoTik", row 2: field names). The script handles this automatically.
+| 类型 | 判定要点 |
+|------|----------|
+| 大达人 | 粉丝 ≥ 2 万，非机构自拍 |
+| 小达人 | 粉丝 < 2 万，非机构自拍 |
+| 机构自拍 | 多信号评分（CSV + OCR + Whisper），详见 `SKILL.md` |
 
-| Column | Field | Description |
-|--------|-------|-------------|
-| 0 | 视频描述 | Caption + hashtags |
-| 1 | 视频链接 | `https://www.tiktok.com/...` |
-| 2 | 达人昵称 | Creator display name |
-| 3 | 达人ID | `@uid` |
-| 4 | 粉丝数 | Follower count |
-| 5 | 播放量 | View count |
-| 6 | 点赞数 | Like count |
-| 7 | 评论数 | Comment count |
-| 8 | 分享数 | Share count |
-| 9 | 赞播比 | Like-to-view ratio, e.g. "1.2%" |
-| 10 | 销量 | Sales volume |
-| 11 | 销售额($) | Revenue in USD |
-| 12 | 发布时间 | `YYYY-MM-DD HH:MM:SS` |
+## 文档
 
-**Other platforms:** If your CSV has different column order, update the `COL_MAP` dict in `scripts/analyze_csv.py`.
-
-## Output Structure
-
-```
-my-analysis/
-├── url_list.txt              # yt-dlp batch download input
-├── analysis_data.json        # Full video data with quadrant classification
-├── videos/                   # Downloaded mp4 files
-├── content_analysis/
-│   ├── ocr_data.json         # OCR-extracted text + content structure tags
-│   └── whisper_transcripts.json  # Whisper speech-to-text results
-└── report.html               # Final HTML report (open in browser)
-```
-
-## Data Quadrant System
-
-| Quadrant | Condition | Meaning |
-|----------|-----------|---------|
-| Q1 Viral Hit | Views ≥ 100K AND (like rate ≥ 1% OR RPM ≥ $20) | High traffic + high engagement — study these |
-| Q2 Traffic Only | Views ≥ 100K AND weak content signals | Entertaining but no purchase intent activated |
-| Q3 Good Content | Strong signals AND views < 100K | Algorithm didn't push — but content template is reusable |
-| Q4 Low-Low | Views < 100K AND weak signals | Analyze failure reasons |
-
-**Suspicious data handling:** Views > 500K with revenue $0–$100 → revenue set to zero.
-
-## Content Structure Tags
-
-Auto-detected from video captions + OCR + Whisper transcription:
-
-| Tag | Trigger Examples |
-|-----|-----------------|
-| Hook Opening | "wait", "you won't", "i can't", "pov" |
-| Reaction/Surprise | "oh my", "shocked", "not expecting" |
-| Halal Positioning | "halal", "حلال" |
-| Gift Scenario | "gift", "valentine", "easter", "stocking" |
-| Family/Kids | "kid", "mom", "daughter", "family" |
-| Price/Value | "$", "pack", "deal", "affordable" |
-| CTA | "link", "cart", "shop", "tap", "get yours" |
-| Social Proof | "viral", "trending", "sold out", "everyone" |
+- **[SKILL.md](./SKILL.md)** — 完整说明（CSV 列、输出目录、机构识别策略、数据清洗规则）
+- 安装为 Cursor Skill：将本仓库（或其中 `SKILL.md` + `scripts/`）放到 `~/.cursor/skills/viral-video-analyzer/`
 
 ## License
 
